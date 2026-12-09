@@ -1,0 +1,365 @@
+package com.example.mindspark
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+
+/* ------------------------------------------------------------------ */
+/*  Data classes (later these will be loaded from Supabase)             */
+/* ------------------------------------------------------------------ */
+
+data class FriendRequestItem(val id: String, val name: String)
+data class FriendItem(val id: String, val name: String)
+data class CommunityChatItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val joined: Boolean = false
+)
+
+/** Placeholder communities from the Figma. Replace with real data when the database is ready. */
+internal val placeholderCommunityChats = listOf(
+    CommunityChatItem("c1", "Love and peace", "Messaging moments"),
+    CommunityChatItem("c2", "Let's talk", "We listen and we..."),
+    CommunityChatItem("c3", "Safe space to...", "join us!"),
+    CommunityChatItem("c4", "Community Group", "Talk about anything"),
+)
+
+internal val FriendsButtonTeal = Color(0xFF1E9BAA)
+
+/* ------------------------------------------------------------------ */
+/*  Friends screen (opens from the Community tab)                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Friends page: friend requests, your friends, and the community chats you can join.
+ *
+ * @param requests people who sent you a friend request
+ * @param friends your current friends (empty for a new user)
+ * @param communities community chats shown under "Community Chat"
+ * @param onBack back arrow
+ * @param onAddFriends opens the Add Friends screen
+ * @param onAccept / onReject / onMessage / onJoinChat hooks for the real logic later
+ */
+@Composable
+fun CommunityScreen(
+    requests: List<FriendRequestItem> = emptyList(),
+    friends: List<FriendItem> = emptyList(),
+    communities: List<CommunityChatItem> = placeholderCommunityChats,
+    onBack: () -> Unit = {},
+    onAddFriends: () -> Unit = {},
+    onAccept: (FriendRequestItem) -> Unit = {},
+    onReject: (FriendRequestItem) -> Unit = {},
+    onMessage: (FriendItem) -> Unit = {},
+    onJoinChat: (CommunityChatItem) -> Unit = {},
+) {
+    // Local copies so Accept / Reject update the screen right away
+    val requestList = remember(requests) { mutableStateListOf<FriendRequestItem>().apply { addAll(requests) } }
+    val friendList = remember(friends) { mutableStateListOf<FriendItem>().apply { addAll(friends) } }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(listOf(Color(0xFFC9F1F7), Color(0xFFE2F8EE))))
+    ) {
+        // ----- Top bar -----
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text("Friends", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // ----- Section title + the "Add Friends" button -----
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Your Friends", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onAddFriends,
+                        colors = ButtonDefaults.buttonColors(containerColor = FriendsButtonTeal),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add Friends", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // ----- Friend requests -----
+            items(requestList, key = { "req_" + it.id }) { request ->
+                PersonCard(name = request.name, subtitle = "Sent you a friend request") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = {
+                                requestList.remove(request)
+                                friendList.add(FriendItem(request.id, request.name))
+                                onAccept(request)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FriendsButtonTeal),
+                            contentPadding = PaddingValues(0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.width(104.dp).height(34.dp)
+                        ) { Text("Accept", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                        OutlinedButton(
+                            onClick = {
+                                requestList.remove(request)
+                                onReject(request)
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.width(104.dp).height(34.dp)
+                        ) { Text("Reject", fontSize = 13.sp, color = FriendsButtonTeal) }
+                    }
+                }
+            }
+
+            // ----- Friends -----
+            items(friendList, key = { "fr_" + it.id }) { friend ->
+                PersonCard(name = friend.name, subtitle = null) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("• • •", color = Color.Gray, fontSize = 10.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Button(
+                            onClick = { onMessage(friend) },
+                            colors = ButtonDefaults.buttonColors(containerColor = FriendsButtonTeal),
+                            contentPadding = PaddingValues(0.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.width(104.dp).height(34.dp)
+                        ) { Text("Message", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+
+            // ----- Empty state (new users have no friends yet) -----
+            if (requestList.isEmpty() && friendList.isEmpty()) {
+                item { EmptyFriendsCard(onAddFriends) }
+            }
+
+            // ----- Community chats -----
+            item {
+                Text(
+                    text = "Community Chat",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            item { CommunityListCard(communities, onJoinChat) }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Reusable pieces (some are shared with AddFriendsScreen.kt)          */
+/* ------------------------------------------------------------------ */
+
+/** Round avatar showing the person's initials (there are no profile photos yet). */
+@Composable
+internal fun FriendAvatar(name: String, size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(avatarColor(name)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initialsOf(name),
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.38f).sp
+        )
+    }
+}
+
+internal fun initialsOf(name: String): String =
+    name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
+
+internal fun avatarColor(name: String): Color {
+    val palette = listOf(
+        Color(0xFF1E9BAA), Color(0xFF3F7FD9), Color(0xFF7E57C2),
+        Color(0xFFEF6C00), Color(0xFF2E7D32), Color(0xFFC2185B)
+    )
+    return palette[abs(name.hashCode()) % palette.size]
+}
+
+/** White card: avatar + name (+ optional subtitle) on the left, buttons on the right. */
+@Composable
+private fun PersonCard(
+    name: String,
+    subtitle: String?,
+    trailing: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FriendAvatar(name, 56.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) {
+                    Text(subtitle, fontSize = 10.sp, color = Color.Gray)
+                }
+            }
+            trailing()
+        }
+    }
+}
+
+@Composable
+private fun EmptyFriendsCard(onAddFriends: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(Icons.Filled.Group, contentDescription = null, tint = FriendsButtonTeal,
+                modifier = Modifier.size(40.dp))
+            Spacer(Modifier.height(8.dp))
+            Text("No friends yet", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "Find people to chat with and support each other.",
+                fontSize = 12.sp,
+                color = Color.Gray,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onAddFriends,
+                colors = ButtonDefaults.buttonColors(containerColor = FriendsButtonTeal),
+                shape = RoundedCornerShape(24.dp)
+            ) { Text("Find Friends") }
+        }
+    }
+}
+
+@Composable
+private fun CommunityListCard(
+    communities: List<CommunityChatItem>,
+    onJoinChat: (CommunityChatItem) -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            if (communities.isEmpty()) {
+                Text(
+                    text = "No communities yet",
+                    color = Color.Gray,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+            communities.forEachIndexed { index, chat ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Overlapping member avatars
+                    Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
+                        listOf("A", "B", "C", "D").forEachIndexed { i, letter ->
+                            FriendAvatar(
+                                name = chat.title + letter + i,
+                                size = 30.dp,
+                                modifier = Modifier.border(2.dp, Color.White, CircleShape)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(chat.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(chat.subtitle, fontSize = 10.sp, color = Color.Gray, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = { onJoinChat(chat) },
+                        colors = ButtonDefaults.buttonColors(containerColor = FriendsButtonTeal),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) { Text(if (chat.joined) "Open Chat" else "Join Chat", fontSize = 11.sp) }
+                }
+                if (index < communities.lastIndex) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp)
+                            .background(Color(0xFFE0E0E0))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 780, name = "New user (no friends)")
+@Composable
+private fun CommunityScreenEmptyPreview() {
+    CommunityScreen()
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 780, name = "With friends")
+@Composable
+private fun CommunityScreenFilledPreview() {
+    CommunityScreen(
+        requests = listOf(FriendRequestItem("1", "Siti Hajar")),
+        friends = listOf(
+            FriendItem("2", "Alex Chong"),
+            FriendItem("3", "Renee"),
+            FriendItem("4", "Elsa Ching")
+        )
+    )
+}
