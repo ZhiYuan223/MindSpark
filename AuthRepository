@@ -16,74 +16,108 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 object AuthRepository {
 
+    // =====================================================================
+    //  TEMPORARY TESTING SWITCH
+    //  true  = skip Supabase completely (no emails, no rate limit, ANY email/password works)
+    //  false = real Supabase login / sign-up
+    //
+    //  !!! SET THIS BACK TO false BEFORE YOU COMMIT, PUSH OR DEMO !!!
+    //  While it is true, anyone can log in as a student or a counsellor.
+    // =====================================================================
+    private const val DEV_BYPASS = false
+
     /** Creates the account and saves username + role ("Student" or "Counsellor"). */
     suspend fun signUp(
         username: String,
         userEmail: String,
         userPassword: String,
         role: String
-    ): Result<Unit> = try {
-        supabase.auth.signUpWith(Email) {
-            this.email = userEmail
-            this.password = userPassword
-            data = buildJsonObject {
-                put("username", username)
-                put("role", normalizeRole(role))
+    ): Result<Unit> {
+        if (DEV_BYPASS) return Result.success(Unit)
+
+        return try {
+            supabase.auth.signUpWith(Email) {
+                this.email = userEmail
+                this.password = userPassword
+                data = buildJsonObject {
+                    put("username", username)
+                    put("role", normalizeRole(role))
+                }
             }
+            // If "Confirm email" is OFF in Supabase the user is signed in automatically.
+            // Sign out so they always go through the login screen after registering.
+            runCatching { supabase.auth.signOut() }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(Exception(friendlyMessage(e)))
         }
-        // If "Confirm email" is OFF in Supabase the user is signed in automatically.
-        // Sign out so they always go through the login screen after registering.
-        runCatching { supabase.auth.signOut() }
-        Result.success(Unit)
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        Result.failure(Exception(friendlyMessage(e)))
     }
 
-    /** Logs in and returns the account's real role ("Student" or "Counsellor"). */
-    suspend fun signIn(userEmail: String, userPassword: String): Result<String> = try {
-        supabase.auth.signInWith(Email) {
-            this.email = userEmail
-            this.password = userPassword
+    /**
+     * Logs in and returns the account's real role ("Student" or "Counsellor").
+     * [devRole] is only used while DEV_BYPASS is true (it is the card the user tapped).
+     */
+    suspend fun signIn(
+        userEmail: String,
+        userPassword: String,
+        devRole: String = "Student"
+    ): Result<String> {
+        if (DEV_BYPASS) return Result.success(normalizeRole(devRole))
+
+        return try {
+            supabase.auth.signInWith(Email) {
+                this.email = userEmail
+                this.password = userPassword
+            }
+            val rawRole = supabase.auth.currentUserOrNull()
+                ?.userMetadata
+                ?.get("role")
+                ?.jsonPrimitive
+                ?.contentOrNull
+            Result.success(normalizeRole(rawRole))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(Exception(friendlyMessage(e)))
         }
-        val rawRole = supabase.auth.currentUserOrNull()
-            ?.userMetadata
-            ?.get("role")
-            ?.jsonPrimitive
-            ?.contentOrNull
-        Result.success(normalizeRole(rawRole))
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        Result.failure(Exception(friendlyMessage(e)))
     }
 
     suspend fun signOut() {
+        if (DEV_BYPASS) return
         runCatching { supabase.auth.signOut() }
     }
 
     /** Step 1 of "forgot password": emails the user a recovery code. */
-    suspend fun sendPasswordReset(userEmail: String): Result<Unit> = try {
-        supabase.auth.resetPasswordForEmail(userEmail)
-        Result.success(Unit)
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        Result.failure(Exception(friendlyMessage(e)))
+    suspend fun sendPasswordReset(userEmail: String): Result<Unit> {
+        if (DEV_BYPASS) return Result.success(Unit)
+
+        return try {
+            supabase.auth.resetPasswordForEmail(userEmail)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(Exception(friendlyMessage(e)))
+        }
     }
 
     /** Step 2: checks the code from the email, then sets the new password. */
-    suspend fun resetPassword(userEmail: String, code: String, newPassword: String): Result<Unit> = try {
-        supabase.auth.verifyEmailOtp(
-            type = OtpType.Email.RECOVERY,
-            email = userEmail,
-            token = code
-        )
-        supabase.auth.updateUser { password = newPassword }
-        // Make them log in again with the new password
-        runCatching { supabase.auth.signOut() }
-        Result.success(Unit)
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        Result.failure(Exception(friendlyMessage(e)))
+    suspend fun resetPassword(userEmail: String, code: String, newPassword: String): Result<Unit> {
+        if (DEV_BYPASS) return Result.success(Unit)
+
+        return try {
+            supabase.auth.verifyEmailOtp(
+                type = OtpType.Email.RECOVERY,
+                email = userEmail,
+                token = code
+            )
+            supabase.auth.updateUser { password = newPassword }
+            // Make them log in again with the new password
+            runCatching { supabase.auth.signOut() }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(Exception(friendlyMessage(e)))
+        }
     }
 
     /** Accounts without a saved role (created before this change) count as students. */
@@ -114,3 +148,4 @@ object AuthRepository {
         }
     }
 }
+
