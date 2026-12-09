@@ -1,0 +1,121 @@
+package com.example.mindspark.data
+
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.from
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ProfileRow(
+    val id: String,
+    val username: String? = null,
+    val role: String? = null,
+    @SerialName("birth_year") val birthYear: Int? = null,
+    val state: String? = null,
+    val goals: List<String> = emptyList(),
+    @SerialName("onboarding_completed") val onboardingCompleted: Boolean = false
+)
+
+@Serializable
+data class FriendListRow(
+    @SerialName("user_id1") val userId1: String,
+    @SerialName("user_id2") val userId2: String,
+    val status: String? = null
+)
+
+@Serializable
+private data class NewFriendRequest(
+    @SerialName("user_id1") val userId1: String,
+    @SerialName("user_id2") val userId2: String,
+    val status: String
+)
+
+object ProfileRepository {
+
+    // Change these two to match what your teammate's friend code stores in friend_list.status
+    const val STATUS_PENDING = "pending"
+    const val STATUS_ACCEPTED = "accepted"
+
+    fun currentUserId(): String? = supabase.auth.currentUserOrNull()?.id
+
+    suspend fun getMyProfile(): ProfileRow? {
+        val uid = currentUserId() ?: return null
+        return runCatching {
+            supabase.from("profiles").select { filter { eq("id", uid) } }
+                .decodeSingleOrNull<ProfileRow>()
+        }.getOrNull()
+    }
+
+    /** true = no need to show the Personalize screen */
+    suspend fun isPersonalized(): Boolean {
+        if (currentUserId() == null) return true
+        val p = getMyProfile() ?: return true   // if the check fails, don't block the user
+        return p.onboardingCompleted
+    }
+
+    suspend fun save(goals: List<String>, birthYear: Int, state: String): Result<Unit> = runCatching {
+        val uid = currentUserId() ?: error("Not logged in")
+        supabase.from("profiles").update({
+            set("goals", goals)
+            set("birth_year", birthYear)
+            set("state", state)
+            set("onboarding_completed", true)
+        }) { filter { eq("id", uid) } }
+        Unit
+    }
+
+    suspend fun skip(): Result<Unit> = runCatching {
+        val uid = currentUserId() ?: error("Not logged in")
+        supabase.from("profiles").update({ set("onboarding_completed", true) }) {
+            filter { eq("id", uid) }
+        }
+        Unit
+    }
+
+    suspend fun updateUsername(name: String): Result<Unit> = runCatching {
+        val uid = currentUserId() ?: error("Not logged in")
+        supabase.from("profiles").update({ set("username", name) }) { filter { eq("id", uid) } }
+        Unit
+    }
+
+    // ---------------- Friends ----------------
+
+    suspend fun friendsCount(): Int {
+        val uid = currentUserId() ?: return 0
+        return runCatching {
+            supabase.from("friend_list").select().decodeList<FriendListRow>()
+                .count {
+                    it.status.equals(STATUS_ACCEPTED, ignoreCase = true) &&
+                            (it.userId1 == uid || it.userId2 == uid)
+                }
+        }.getOrDefault(0)
+    }
+
+    suspend fun sendFriendRequest(friendId: String): Result<Unit> = runCatching {
+        val uid = currentUserId() ?: error("Not logged in")
+        supabase.from("friend_list").insert(NewFriendRequest(uid, friendId, STATUS_PENDING))
+        Unit
+    }
+
+    /** Builds the graph, runs BFS and returns ranked suggestions. */
+    suspend fun loadSuggestions(limit: Int = 30): List<Suggestion> {
+        val uid = currentUserId() ?: return emptyList()
+        val profiles = supabase.from("profiles").select().decodeList<ProfileRow>()
+        val rows = supabase.from("friend_list").select().decodeList<FriendListRow>()
+
+        val graph = FriendGraph()
+        profiles.filter { it.role.equals("Student", ignoreCase = true) }
+            .forEach { graph.addVertex(Vertex(it.id, it.username ?: "Student", it.birthYear, it.state)) }
+
+        rows.filter { it.status.equals(STATUS_ACCEPTED, ignoreCase = true) }
+            .forEach { graph.addEdge(Edge(it.userId1, it.userId2)) }
+
+        // don't suggest anyone I already have a request or friendship with
+        val alreadyLinked = rows
+            .filter { it.userId1 == uid || it.userId2 == uid }
+            .map { if (it.userId1 == uid) it.userId2 else it.userId1 }
+            .toSet()
+
+        return graph.suggest(uid, limit, exclude = alreadyLinked)
+    }
+}
