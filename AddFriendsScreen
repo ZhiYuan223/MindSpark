@@ -1,0 +1,276 @@
+package com.example.mindspark
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.mindspark.data.ProfileRepository
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/* ------------------------------------------------------------------ */
+/*  Data                                                                */
+/* ------------------------------------------------------------------ */
+
+data class SuggestedFriendItem(
+    val id: String,
+    val name: String,
+    val mutualFriends: Int = 0,
+    val requested: Boolean = false,
+)
+
+/** Placeholder people from the Figma. Replace with real users from Supabase later. */
+internal val placeholderSuggestions = listOf(
+    SuggestedFriendItem("u1", "Alex Chong", 2),
+    SuggestedFriendItem("u2", "Siti Hajar", 2, requested = true),
+    SuggestedFriendItem("u3", "Omar", 2),
+    SuggestedFriendItem("u4", "Renee", 2),
+    SuggestedFriendItem("u5", "Aiden Lim", 1),
+    SuggestedFriendItem("u6", "Elsa Ching", 3),
+)
+
+/* ------------------------------------------------------------------ */
+/*  Add Friends screen                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Add Friends page: search box + grid of suggested people.
+ *
+ * @param suggestions people to show (search filters this list by name)
+ * @param onBack back arrow
+ * @param onAddFriend called when "Add Friend" is tapped (send the real request here)
+ * @param onProfile called when "Profile" is tapped
+ */
+@Composable
+fun AddFriendsScreen(
+    suggestions: List<SuggestedFriendItem> = placeholderSuggestions,
+    onBack: () -> Unit = {},
+    onAddFriend: (SuggestedFriendItem) -> Unit = {},
+    onProfile: (SuggestedFriendItem) -> Unit = {},
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    // Ids of people the user already sent a request to (greys out their button)
+    var requestedIds by remember(suggestions) {
+        mutableStateOf(suggestions.filter { it.requested }.map { it.id }.toSet())
+    }
+    val filtered = suggestions.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(listOf(Color(0xFFC9F1F7), Color(0xFFE2F8EE)))),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // ----- Top bar -----
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Text("Add Friends", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // ----- Search -----
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search by Name or Username", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFFE3E8E8),
+                    unfocusedContainerColor = Color(0xFFE3E8E8),
+                    focusedBorderColor = FriendsButtonTeal,
+                    unfocusedBorderColor = Color.Transparent,
+                )
+            )
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(
+                text = "SUGGESTED FRIENDS",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+            )
+        }
+
+        // ----- Nothing found -----
+        if (filtered.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = if (query.isBlank()) "No suggestions right now." else "No one found for \"$query\".",
+                    color = Color.Gray,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                )
+            }
+        }
+
+        // ----- People -----
+        items(filtered, key = { it.id }) { user ->
+            SuggestedFriendCard(
+                user = user,
+                requested = user.id in requestedIds,
+                onAdd = {
+                    requestedIds = requestedIds + user.id
+                    onAddFriend(user)
+                },
+                onProfile = { onProfile(user) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SuggestedFriendCard(
+    user: SuggestedFriendItem,
+    requested: Boolean,
+    onAdd: () -> Unit,
+    onProfile: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Colored banner with the avatar overlapping its bottom edge
+            Box(modifier = Modifier.fillMaxWidth().height(118.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(82.dp)
+                        .background(Brush.linearGradient(bannerColors(user.name)))
+                )
+                FriendAvatar(
+                    name = user.name,
+                    size = 72.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .border(3.dp, Color.White, CircleShape)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = user.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Text(
+                text = if (user.mutualFriends == 1) "1 mutual friend" else "${user.mutualFriends} mutual friends",
+                fontSize = 10.sp,
+                color = Color.Gray
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = onAdd,
+                    enabled = !requested,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FriendsButtonTeal,
+                        disabledContainerColor = Color(0xFFB0B0B0),
+                        disabledContentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(28.dp)
+                ) {
+                    Text(if (requested) "Requested" else "Add Friend", fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onProfile,
+                    contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(28.dp)
+                ) {
+                    Text("Profile", fontSize = 10.sp, color = FriendsButtonTeal, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AddFriendsRoute(
+    onBack: () -> Unit = {},
+    onProfile: (SuggestedFriendItem) -> Unit = {},
+) {
+    val scope = rememberCoroutineScope()
+    var suggestions by remember { mutableStateOf<List<SuggestedFriendItem>?>(null) }
+
+    LaunchedEffect(Unit) {
+        suggestions = runCatching { ProfileRepository.loadSuggestions() }
+            .getOrDefault(emptyList())
+            .map { SuggestedFriendItem(id = it.user.id, name = it.user.username, mutualFriends = it.mutualFriends) }
+    }
+
+    val list = suggestions
+    if (list == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    } else {
+        AddFriendsScreen(
+            suggestions = list,
+            onBack = onBack,
+            onAddFriend = { user -> scope.launch { ProfileRepository.sendFriendRequest(user.id) } },
+            onProfile = onProfile
+        )
+    }
+}
+
+
+
+
+/** Soft gradient for the banner, picked from the person's name so it stays the same. */
+private fun bannerColors(name: String): List<Color> {
+    val options = listOf(
+        listOf(Color(0xFF8FB8C4), Color(0xFFD7E8D0)),
+        listOf(Color(0xFFF4B183), Color(0xFFFFE699)),
+        listOf(Color(0xFF9DC3E6), Color(0xFFC9E7D8)),
+        listOf(Color(0xFFB4A7D6), Color(0xFFF4CCCC)),
+        listOf(Color(0xFF93C47D), Color(0xFFFFF2CC)),
+    )
+    return options[abs(name.hashCode()) % options.size]
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 780)
+@Composable
+private fun AddFriendsScreenPreview() {
+    AddFriendsScreen()
+}
