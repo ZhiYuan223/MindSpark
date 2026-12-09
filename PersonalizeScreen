@@ -1,0 +1,147 @@
+package com.example.mindspark.auth
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Calendar
+
+private val PzButtonBlue = Color(0xFF3FA9C0)
+
+private val GOALS = listOf(
+    "Building Confidence", "Stress Management", "Academic Focus",
+    "Better Sleep", "Emotional Balance", "Stress Reduction"
+)
+val MALAYSIA_STATES = listOf(
+    "Johor", "Kedah", "Kelantan", "Melaka", "Negeri Sembilan", "Pahang", "Perak",
+    "Perlis", "Pulau Pinang", "Sabah", "Sarawak", "Selangor", "Terengganu",
+    "Kuala Lumpur", "Labuan", "Putrajaya"
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PersonalizeScreen(
+    initialGoals: List<String> = emptyList(),
+    initialBirthYear: Int? = null,
+    initialState: String = "",
+    isEditing: Boolean = false,      // true when opened from Profile
+    isLoading: Boolean = false,
+    error: String? = null,
+    onComplete: (goals: List<String>, birthYear: Int, state: String) -> Unit,
+    onSkip: () -> Unit               // in edit mode this is "Cancel"
+) {
+    val thisYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+    val minYear = thisYear - 100
+    val maxYear = thisYear - 13      // youngest allowed is 13; change if your users differ
+
+    var selectedGoals by remember { mutableStateOf(initialGoals.toSet()) }
+    var birthYear by remember { mutableStateOf(initialBirthYear?.toString() ?: "") }
+    var selectedState by remember { mutableStateOf(initialState) }
+    var expanded by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val yearInt = birthYear.toIntOrNull()
+    val yearValid = yearInt != null && yearInt in minYear..maxYear
+    val yearError = if (submitted && !yearValid) "Enter a year between $minYear and $maxYear" else null
+    val stateError = if (submitted && selectedState.isBlank()) "Please select your state" else null
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp)
+    ) {
+        Text(
+            if (isEditing) "Edit your details" else "Let's Personalize your Experience",
+            fontSize = 20.sp, fontWeight = FontWeight.Bold
+        )
+        Text("Used to suggest friends close to you.", fontSize = 13.sp)
+
+        Spacer(Modifier.height(24.dp))
+        Text("What are your well-being goals?", fontWeight = FontWeight.Medium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GOALS.forEach { goal ->
+                FilterChip(
+                    selected = goal in selectedGoals,
+                    onClick = {
+                        selectedGoals = if (goal in selectedGoals) selectedGoals - goal else selectedGoals + goal
+                    },
+                    label = { Text(goal) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Text("What year were you born?", fontWeight = FontWeight.Medium)
+        OutlinedTextField(
+            value = birthYear,
+            onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) birthYear = it },
+            placeholder = { Text("e.g. 2005") },
+            isError = yearError != null,
+            supportingText = { yearError?.let { Text(it) } },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(Modifier.height(16.dp))
+        Text("Which state are you in?", fontWeight = FontWeight.Medium)
+        ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+            OutlinedTextField(
+                value = selectedState,
+                onValueChange = {},
+                readOnly = true,
+                placeholder = { Text("Select your state") },
+                isError = stateError != null,
+                supportingText = { stateError?.let { Text(it) } },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.menuAnchor().fillMaxWidth()
+            )
+            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                MALAYSIA_STATES.forEach {
+                    DropdownMenuItem(text = { Text(it) }, onClick = { selectedState = it; expanded = false })
+                }
+            }
+        }
+
+        error?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = {
+                submitted = true
+                if (yearValid && selectedState.isNotBlank()) {
+                    onComplete(selectedGoals.toList(), yearInt!!, selectedState)
+                }
+            },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(28.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PzButtonBlue)
+        ) {
+            if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            else Text(if (isEditing) "SAVE CHANGES" else "COMPLETE SETUP",
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        }
+
+        TextButton(onClick = onSkip, enabled = !isLoading,
+            modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text(if (isEditing) "Cancel" else "Skip for now")
+        }
+    }
+}
