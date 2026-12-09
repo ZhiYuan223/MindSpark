@@ -1,0 +1,87 @@
+package com.example.mindspark.data
+
+import java.util.Vector
+import kotlin.math.abs
+
+data class Vertex(
+    val id: String,
+    val username: String,
+    val birthYear: Int?,
+    val state: String?
+)
+
+data class Edge(val from: String, val to: String)
+
+data class Suggestion(val user: Vertex, val mutualFriends: Int, val score: Int)
+
+class FriendGraph {
+    private val vertices = HashMap<String, Vertex>()
+    private val adjacency = HashMap<String, Vector<String>>()
+
+    fun addVertex(v: Vertex) {
+        vertices[v.id] = v
+        adjacency.getOrPut(v.id) { Vector() }
+    }
+
+    /** Friendship goes both ways, so the edge is stored in both directions. */
+    fun addEdge(e: Edge) {
+        val a = adjacency[e.from] ?: return
+        val b = adjacency[e.to] ?: return
+        if (e.to !in a) a.add(e.to)
+        if (e.from !in b) b.add(e.from)
+    }
+
+    /**
+     * BFS from [sourceId]: distance 1 = friends, distance 2 = friends of friends.
+     * Everyone who is not me, not already linked to me, and not in [exclude] is ranked by
+     * mutual friends, same state and similar birth year.
+     */
+    fun suggest(
+        sourceId: String,
+        limit: Int = 10,
+        exclude: Set<String> = emptySet()
+    ): List<Suggestion> {
+        val source = vertices[sourceId] ?: return emptyList()
+
+        val depth = HashMap<String, Int>()
+        val mutual = HashMap<String, Int>()
+        val queue = ArrayDeque<String>()
+        depth[sourceId] = 0
+        queue.addLast(sourceId)
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val d = depth.getValue(current)
+            if (d >= 2) continue
+            for (next in adjacency[current].orEmpty()) {
+                if (next !in depth) {
+                    depth[next] = d + 1
+                    queue.addLast(next)
+                }
+                // a friend of mine who knows a distance-2 person = one mutual friend
+                if (d == 1 && depth[next] == 2) mutual[next] = (mutual[next] ?: 0) + 1
+            }
+        }
+
+        return vertices.values
+            .filter { it.id != sourceId && depth[it.id] != 1 && it.id !in exclude }
+            .map { v ->
+                val m = mutual[v.id] ?: 0
+                var score = m * 10
+                if (source.state != null && source.state == v.state) score += 4
+                if (source.birthYear != null && v.birthYear != null) {
+                    val diff = abs(source.birthYear - v.birthYear)
+                    score += when {
+                        diff <= 1 -> 3
+                        diff <= 3 -> 2
+                        diff <= 5 -> 1
+                        else -> 0
+                    }
+                }
+                Suggestion(v, m, score)
+            }
+            .filter { it.score > 0 }
+            .sortedByDescending { it.score }
+            .take(limit)
+    }
+}
