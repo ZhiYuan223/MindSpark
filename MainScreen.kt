@@ -5,12 +5,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.*
+import com.example.mindspark.auth.PersonalizeScreen
 import com.example.mindspark.community.communityNavGraph
 import com.example.mindspark.consultation.consultationNavGraph
+import com.example.mindspark.data.CommunityRepository
+import com.example.mindspark.data.ProfileRepository
+import com.example.mindspark.data.ProfileRow
 import com.example.mindspark.habit.habitNavGraph
 import com.example.mindspark.mood.moodNavGraph
 import com.example.mindspark.stress.stressNavGraph
 import com.example.mindspark.video.videoNavGraph
+import kotlinx.coroutines.launch
+import java.util.Calendar
 
 /**
  * Main container of the app after login
@@ -31,7 +37,9 @@ fun MainScreen() {
             NavigationBar{
                 bottomNavItems.forEach{ item ->
                     NavigationBarItem(
-                        selected = currentRoute == item.route,
+                        //Keep the Profile tab highlighted while editing details
+                        selected = currentRoute == item.route ||
+                                (item.route == BottomNavItem.Profile.route && currentRoute == "edit_details"),
                         onClick = {
                             navController.navigate(item.route) {
                                 //Standard options so that switching tabs does not stack up duplicate pages and keeps each tab's state
@@ -49,7 +57,7 @@ fun MainScreen() {
             }
         }
     ){
-        padding ->
+            padding ->
         //Content area: shows the page that matches the current route
         NavHost(
             navController = navController,
@@ -60,9 +68,74 @@ fun MainScreen() {
             composable(BottomNavItem.Home.route) {
                 HomeScreen(onNavigate = { route -> navController.navigate(route) })
             }
+
             composable(BottomNavItem.Profile.route) {
-                PlaceholderScreen("Profile")
+                val scope = rememberCoroutineScope()
+                var profile by remember { mutableStateOf<ProfileRow?>(null) }
+                var friends by remember { mutableStateOf(0) }
+                var communities by remember { mutableStateOf(0) }
+                var loaded by remember { mutableStateOf(false) }
+
+                //Loads the real details every time the Profile page opens
+                LaunchedEffect(Unit) {
+                    profile = ProfileRepository.getMyProfile()
+                    friends = ProfileRepository.friendsCount()
+                    communities = CommunityRepository.communitiesCount()
+                    loaded = true
+                }
+
+                if (loaded) {
+                    val thisYear = Calendar.getInstance().get(Calendar.YEAR)
+                    ProfileScreen(
+                        userName = profile?.username ?: "Student",
+                        friendsCount = friends,
+                        communitiesCount = communities,
+                        ageText = profile?.birthYear?.let { (thisYear - it).toString() },
+                        state = profile?.state,
+                        goals = profile?.goals ?: emptyList(),
+                        onEditDetails = { navController.navigate("edit_details") },
+                        onNameChange = { scope.launch { ProfileRepository.updateUsername(it) } }
+                    )
+                }
             }
+
+            //Edit age / state / goals (same screen as the first-time setup)
+            composable("edit_details") {
+                val scope = rememberCoroutineScope()
+                var profile by remember { mutableStateOf<ProfileRow?>(null) }
+                var loaded by remember { mutableStateOf(false) }
+                var isLoading by remember { mutableStateOf(false) }
+                var error by remember { mutableStateOf<String?>(null) }
+
+                LaunchedEffect(Unit) {
+                    profile = ProfileRepository.getMyProfile()
+                    loaded = true
+                }
+
+                if (loaded) {
+                    PersonalizeScreen(
+                        initialGoals = profile?.goals ?: emptyList(),
+                        initialBirthYear = profile?.birthYear,
+                        initialState = profile?.state ?: "",
+                        isEditing = true,
+                        isLoading = isLoading,
+                        error = error,
+                        onComplete = { goals, birthYear, state ->
+                            scope.launch {
+                                isLoading = true
+                                error = null
+                                ProfileRepository.save(goals, birthYear, state).fold(
+                                    onSuccess = { navController.popBackStack() },
+                                    onFailure = { error = it.message ?: "Could not save" }
+                                )
+                                isLoading = false
+                            }
+                        },
+                        onSkip = { navController.popBackStack() }
+                    )
+                }
+            }
+
             composable(BottomNavItem.Support.route) {
                 PlaceholderScreen("Support")
             }
