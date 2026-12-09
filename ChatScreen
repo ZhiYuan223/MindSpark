@@ -1,0 +1,251 @@
+package com.example.mindspark
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.mindspark.data.ChatMessage
+import com.example.mindspark.data.CommunityRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** Community room chat (everyone in the room sees every message). */
+@Composable
+fun ChatRoomRoute(roomId: String, title: String, onBack: () -> Unit) {
+    ChatScreen(
+        title = title,
+        onBack = onBack,
+        isGroup = true,
+        loadMessages = { CommunityRepository.roomMessages(roomId) },
+        sendMessage = { CommunityRepository.sendRoomMessage(roomId, it).isSuccess },
+        deleteMessage = { CommunityRepository.deleteRoomMessage(it).isSuccess }
+    )
+}
+
+/** Private chat with one friend. */
+@Composable
+fun ChatDmRoute(friendId: String, friendName: String, onBack: () -> Unit) {
+    ChatScreen(
+        title = friendName,
+        onBack = onBack,
+        isGroup = false,
+        loadMessages = { CommunityRepository.directMessages(friendId) },
+        sendMessage = { CommunityRepository.sendDirectMessage(friendId, it).isSuccess },
+        deleteMessage = { CommunityRepository.deleteDirectMessage(it).isSuccess }
+    )
+}
+
+@Composable
+fun ChatScreen(
+    title: String,
+    onBack: () -> Unit,
+    isGroup: Boolean,
+    loadMessages: suspend () -> List<ChatMessage>,
+    sendMessage: suspend (String) -> Boolean,
+    deleteMessage: suspend (String) -> Boolean,
+) {
+    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var input by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    // Checks for new (and deleted) messages every 3 seconds while the chat is open
+    LaunchedEffect(Unit) {
+        while (true) {
+            runCatching { loadMessages() }.onSuccess { messages = it }
+            delay(3000)
+        }
+    }
+    // Scroll to the newest message
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty() || sending) return
+        scope.launch {
+            sending = true
+            error = null
+            if (sendMessage(text)) {
+                input = ""
+                runCatching { loadMessages() }.onSuccess { messages = it }
+            } else {
+                error = "Could not send. Please try again."
+            }
+            sending = false
+        }
+    }
+
+    fun delete(m: ChatMessage) {
+        scope.launch {
+            error = null
+            if (deleteMessage(m.id)) {
+                messages = messages.filterNot { it.id == m.id }
+            } else {
+                error = "Could not delete the message."
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(listOf(Color(0xFFC9F1F7), Color(0xFFE2F8EE))))
+            .imePadding()
+    ) {
+        // ----- Header: back arrow + avatar + name (white bar like the Figma) -----
+        Surface(color = Color.White, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                FriendAvatar(name = title, size = 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // ----- Messages -----
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Text(
+                        "No messages yet. Say hello!",
+                        color = Color.Gray,
+                        fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                    )
+                }
+            }
+            items(messages, key = { it.id }) { m ->
+                MessageBubble(message = m, showName = isGroup, onDelete = { delete(m) })
+            }
+        }
+
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp))
+        }
+
+        // ----- Input pill -----
+        OutlinedTextField(
+            value = input,
+            onValueChange = { if (it.length <= 500) input = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .shadow(6.dp, RoundedCornerShape(28.dp)),
+            placeholder = { Text("Message", color = Color(0xFFB0B0B0), fontSize = 16.sp) },
+            maxLines = 3,
+            shape = RoundedCornerShape(28.dp),
+            trailingIcon = {
+                IconButton(onClick = { send() }, enabled = !sending && input.isNotBlank()) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = FriendsButtonTeal)
+                }
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage, showName: Boolean, onDelete: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (message.mine) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            color = if (message.mine) FriendsButtonTeal else Color.White,
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 4.dp,
+            modifier = Modifier.widthIn(max = 290.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (showName && !message.mine) {
+                    Text(
+                        message.senderName,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = FriendsButtonTeal
+                    )
+                }
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(
+                        text = message.content,
+                        fontSize = 14.sp,
+                        color = if (message.mine) Color.White else Color.Black,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    // The "..." menu only exists on your own messages
+                    if (message.mine) {
+                        Box {
+                            Text(
+                                text = "•••",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .clickable { menuOpen = true }
+                                    .padding(start = 12.dp, bottom = 8.dp)
+                            )
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete message") },
+                                    onClick = { menuOpen = false; confirmDelete = true }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete message?") },
+            text = { Text("This removes it for everyone in this chat.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
