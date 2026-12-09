@@ -1,0 +1,116 @@
+package com.example.mindspark.data
+
+import io.github.jan.supabase.auth.OtpType
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.providers.builtin.Email
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * All login / registration calls in one place.
+ * The username and role are saved inside the Supabase account itself (user metadata),
+ * so no extra table is needed.
+ */
+object AuthRepository {
+
+    /** Creates the account and saves username + role ("Student" or "Counsellor"). */
+    suspend fun signUp(
+        username: String,
+        userEmail: String,
+        userPassword: String,
+        role: String
+    ): Result<Unit> = try {
+        supabase.auth.signUpWith(Email) {
+            this.email = userEmail
+            this.password = userPassword
+            data = buildJsonObject {
+                put("username", username)
+                put("role", normalizeRole(role))
+            }
+        }
+        // If "Confirm email" is OFF in Supabase the user is signed in automatically.
+        // Sign out so they always go through the login screen after registering.
+        runCatching { supabase.auth.signOut() }
+        Result.success(Unit)
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Result.failure(Exception(friendlyMessage(e)))
+    }
+
+    /** Logs in and returns the account's real role ("Student" or "Counsellor"). */
+    suspend fun signIn(userEmail: String, userPassword: String): Result<String> = try {
+        supabase.auth.signInWith(Email) {
+            this.email = userEmail
+            this.password = userPassword
+        }
+        val rawRole = supabase.auth.currentUserOrNull()
+            ?.userMetadata
+            ?.get("role")
+            ?.jsonPrimitive
+            ?.contentOrNull
+        Result.success(normalizeRole(rawRole))
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Result.failure(Exception(friendlyMessage(e)))
+    }
+
+    suspend fun signOut() {
+        runCatching { supabase.auth.signOut() }
+    }
+
+    /** Step 1 of "forgot password": emails the user a recovery code. */
+    suspend fun sendPasswordReset(userEmail: String): Result<Unit> = try {
+        supabase.auth.resetPasswordForEmail(userEmail)
+        Result.success(Unit)
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Result.failure(Exception(friendlyMessage(e)))
+    }
+
+    /** Step 2: checks the code from the email, then sets the new password. */
+    suspend fun resetPassword(userEmail: String, code: String, newPassword: String): Result<Unit> = try {
+        supabase.auth.verifyEmailOtp(
+            type = OtpType.Email.RECOVERY,
+            email = userEmail,
+            token = code
+        )
+        supabase.auth.updateUser { password = newPassword }
+        // Make them log in again with the new password
+        runCatching { supabase.auth.signOut() }
+        Result.success(Unit)
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Result.failure(Exception(friendlyMessage(e)))
+    }
+
+    /** Accounts without a saved role (created before this change) count as students. */
+    private fun normalizeRole(raw: String?): String =
+        if (raw != null && raw.startsWith("counsel", ignoreCase = true)) "Counsellor" else "Student"
+
+    private fun friendlyMessage(e: Exception): String {
+        val msg = e.message.orEmpty()
+        return when {
+            msg.contains("Invalid login credentials", ignoreCase = true) ->
+                "Wrong email or password"
+            msg.contains("Email not confirmed", ignoreCase = true) ->
+                "Please confirm your email first (check your inbox), then log in"
+            msg.contains("already registered", ignoreCase = true) ||
+                    msg.contains("already been registered", ignoreCase = true) ->
+                "This email is already registered. Try logging in."
+            msg.contains("expired", ignoreCase = true) ||
+                    msg.contains("otp", ignoreCase = true) ||
+                    msg.contains("token", ignoreCase = true) ->
+                "That code is wrong or has expired. Please request a new one."
+            msg.contains("rate limit", ignoreCase = true) ->
+                "Too many attempts. Please wait a moment and try again."
+            msg.contains("Unable to resolve host", ignoreCase = true) ||
+                    msg.contains("timeout", ignoreCase = true) ->
+                "No internet connection. Please try again."
+            msg.isBlank() -> "Something went wrong. Please try again."
+            else -> msg
+        }
+    }
+}
