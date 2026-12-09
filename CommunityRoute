@@ -1,0 +1,57 @@
+package com.example.mindspark
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.example.mindspark.data.ChatRoomRow
+import com.example.mindspark.data.CommunityRepository
+import com.example.mindspark.data.FriendsData
+import kotlinx.coroutines.launch
+
+@Composable
+fun CommunityRoute(
+    onBack: () -> Unit,
+    onAddFriends: () -> Unit,
+    onMessage: (friendId: String, friendName: String) -> Unit,
+    onJoinRoom: (roomId: String, title: String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var friendsData by remember { mutableStateOf<FriendsData?>(null) }
+    var rooms by remember { mutableStateOf<List<ChatRoomRow>?>(null) }
+    var joinedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(Unit) {
+        friendsData = runCatching { CommunityRepository.loadFriendsData() }
+            .getOrDefault(FriendsData(emptyList(), emptyList()))
+        rooms = runCatching { CommunityRepository.loadRooms() }.getOrDefault(emptyList())
+        joinedIds = CommunityRepository.joinedRoomIds()
+    }
+
+    val d = friendsData
+    val r = rooms
+    if (d == null || r == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    } else {
+        CommunityScreen(
+            requests = d.requests.map { FriendRequestItem(it.id, it.name) },
+            friends = d.friends.map { FriendItem(it.id, it.name) },
+            communities = r.map {
+                CommunityChatItem(it.id, it.title, it.subtitle ?: "", joined = it.id in joinedIds)
+            },
+            onBack = onBack,
+            onAddFriends = onAddFriends,
+            onAccept = { scope.launch { CommunityRepository.acceptRequest(it.id) } },
+            onReject = { scope.launch { CommunityRepository.rejectRequest(it.id) } },
+            onMessage = { onMessage(it.id, it.name) },
+            onJoinChat = { room ->
+                scope.launch {
+                    CommunityRepository.joinRoom(room.id)   // saves the membership
+                    onJoinRoom(room.id, room.title)
+                }
+            }
+        )
+    }
+}
