@@ -1,0 +1,168 @@
+package com.example.mindspark.data
+
+import io.github.jan.supabase.postgrest.from
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ChatRoomRow(val id: String, val title: String, val subtitle: String? = null)
+
+@Serializable
+data class RoomMessageRow(
+    val id: String,
+    @SerialName("room_id") val roomId: String,
+    @SerialName("sender_id") val senderId: String,
+    val content: String,
+    @SerialName("sent_at") val sentAt: String? = null
+)
+
+@Serializable
+data class DirectMessageRow(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("receiver_id") val receiverId: String,
+    val content: String,
+    @SerialName("sent_at") val sentAt: String? = null
+)
+
+@Serializable
+private data class NewRoomMessage(
+    @SerialName("room_id") val roomId: String,
+    @SerialName("sender_id") val senderId: String,
+    val content: String
+)
+
+@Serializable
+private data class MemberRow(
+    @SerialName("room_id") val roomId: String,
+    @SerialName("user_id") val userId: String
+)
+
+@Serializable
+private data class NewDirectMessage(
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("receiver_id") val receiverId: String,
+    val content: String
+)
+
+data class PersonRef(val id: String, val name: String)
+data class FriendsData(val requests: List<PersonRef>, val friends: List<PersonRef>)
+data class ChatMessage(val id: String, val senderName: String, val content: String, val mine: Boolean)
+
+object CommunityRepository {
+
+    private suspend fun nameMap(): Map<String, String> =
+        supabase.from("profiles").select().decodeList<ProfileRow>()
+            .associate { it.id to (it.username ?: "Student") }
+
+    // ---------------- Friends ----------------
+
+    suspend fun loadFriendsData(): FriendsData {
+        val me = ProfileRepository.currentUserId() ?: return FriendsData(emptyList(), emptyList())
+        val names = nameMap()
+        val rows = supabase.from("friend_list").select().decodeList<FriendListRow>()
+
+        val requests = rows
+            .filter { it.userId2 == me && it.status.equals(ProfileRepository.STATUS_PENDING, true) }
+            .map { PersonRef(it.userId1, names[it.userId1] ?: "Student") }
+
+        val friends = rows
+            .filter {
+                it.status.equals(ProfileRepository.STATUS_ACCEPTED, true) &&
+                        (it.userId1 == me || it.userId2 == me)
+            }
+            .map {
+                val other = if (it.userId1 == me) it.userId2 else it.userId1
+                PersonRef(other, names[other] ?: "Student")
+            }
+        return FriendsData(requests, friends)
+    }
+
+    suspend fun acceptRequest(fromId: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("friend_list").update({
+            set("status", ProfileRepository.STATUS_ACCEPTED)
+        }) { filter { eq("user_id1", fromId); eq("user_id2", me) } }
+        Unit
+    }
+
+    suspend fun rejectRequest(fromId: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("friend_list").delete {
+            filter { eq("user_id1", fromId); eq("user_id2", me) }
+        }
+        Unit
+    }
+
+    // ---------------- Community rooms ----------------
+
+    suspend fun joinedRoomIds(): Set<String> {
+        val me = ProfileRepository.currentUserId() ?: return emptySet()
+        return runCatching {
+            supabase.from("chat_members").select { filter { eq("user_id", me) } }
+                .decodeList<MemberRow>().map { it.roomId }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun communitiesCount(): Int = joinedRoomIds().size
+
+    /** Saves the membership (does nothing if the user already joined). */
+    suspend fun joinRoom(roomId: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        if (roomId !in joinedRoomIds()) {
+            supabase.from("chat_members").insert(MemberRow(roomId, me))
+        }
+        Unit
+    }
+    suspend fun loadRooms(): List<ChatRoomRow> =
+        supabase.from("chat_rooms").select().decodeList<ChatRoomRow>().sortedBy { it.title }
+
+    suspend fun roomMessages(roomId: String): List<ChatMessage> {
+        val me = ProfileRepository.currentUserId() ?: return emptyList()
+        val names = nameMap()
+        return supabase.from("room_messages").select { filter { eq("room_id", roomId) } }
+            .decodeList<RoomMessageRow>()
+            .sortedBy { it.sentAt ?: "" }
+            .map { ChatMessage(it.id, names[it.senderId] ?: "Student", it.content, it.senderId == me) }
+    }
+
+    suspend fun sendRoomMessage(roomId: String, text: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("room_messages").insert(NewRoomMessage(roomId, me, text))
+        Unit
+    }
+
+    suspend fun deleteRoomMessage(messageId: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("room_messages").delete {
+            filter { eq("id", messageId); eq("sender_id", me) }
+        }
+        Unit
+    }
+
+    suspend fun deleteDirectMessage(messageId: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("message").delete {
+            filter { eq("message_id", messageId); eq("sender_id", me) }
+        }
+        Unit
+    }
+
+    // ---------------- 1:1 chats ----------------
+
+    suspend fun directMessages(friendId: String): List<ChatMessage> {
+        val me = ProfileRepository.currentUserId() ?: return emptyList()
+        val names = nameMap()
+        // RLS only returns messages that involve me, so filtering for the friend is enough
+        return supabase.from("message").select().decodeList<DirectMessageRow>()
+            .filter { it.senderId == friendId || it.receiverId == friendId }
+            .sortedBy { it.sentAt ?: "" }
+            .map { ChatMessage(it.messageId, names[it.senderId] ?: "Student", it.content, it.senderId == me) }
+    }
+
+    suspend fun sendDirectMessage(friendId: String, text: String): Result<Unit> = runCatching {
+        val me = ProfileRepository.currentUserId() ?: error("Not logged in")
+        supabase.from("message").insert(NewDirectMessage(me, friendId, text))
+        Unit
+    }
+}
